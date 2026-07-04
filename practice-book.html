@@ -36,6 +36,12 @@
     writing-mode:vertical-rl;letter-spacing:2px;user-select:none;
   }
   .subtitle{font-size:13px;color:var(--ink-soft);margin-bottom:16px;}
+  details.backup{margin-bottom:14px;}
+  details.backup summary{cursor:pointer;font-size:14px;color:var(--ink-soft);padding:6px 2px;}
+  details.backup textarea{width:100%;min-height:90px;border:1.5px solid var(--grid);border-radius:10px;padding:10px;
+    font-size:12px;font-family:monospace;background:#fff;color:var(--ink);margin:8px 0;}
+  .backup-row{display:flex;gap:9px;flex-wrap:wrap;}
+  .backup-status{font-size:13px;color:var(--ink-soft);margin-top:8px;min-height:18px;}
 
   /* ---------- energy selector ---------- */
   .energy{display:flex;gap:8px;margin-bottom:6px;}
@@ -214,6 +220,17 @@
       </div>
       <div class="muted-note">Tip: copy tone-marked pinyin from Pleco. New words start in box 1 and appear in your next session.</div>
     </div>
+    <details class="backup">
+      <summary>Backup &amp; transfer deck</summary>
+      <div class="muted-note" style="margin-top:0;">Progress saved inside Claude and progress saved in Safari are separate stores. Use this to move your deck (custom words + review boxes) between them, or as a backup. If the deck ever fails to load, the damaged copy is kept under the hood — export here and ask Claude to recover it.</div>
+      <textarea id="backupBox" spellcheck="false"></textarea>
+      <div class="backup-row">
+        <button class="btn-quiet" id="exportBtn">Export to box</button>
+        <button class="btn-quiet" id="copyBtn">Copy</button>
+        <button class="btn-primary" id="importBtn">Import from box</button>
+      </div>
+      <div class="backup-status" id="backupStatus"></div>
+    </details>
   </div>
 
   <!-- ============ LISTEN ============ -->
@@ -397,6 +414,8 @@ async function init(){
     try{ deck = JSON.parse(rawDeck); }catch(e){ deck = null; }
   }
   if(!deck || !Array.isArray(deck) || deck.length===0){
+    /* Never destroy a possibly-recoverable deck: stash the raw value before reseeding. */
+    if(rawDeck){ try{ await sSet("lianxibu:deck:corrupt", rawDeck); }catch(e){} }
     deck = SEED.map(([hz,py,en])=>({hz,py,en,box:1,due:0}));
     await saveDeck();
   }
@@ -557,6 +576,36 @@ document.getElementById("scenarioBar").addEventListener("click", e=>{
   renderScenarios(); resetConversation();
 });
 document.getElementById("resetChat").addEventListener("click", resetConversation);
+/* ================= backup / transfer ================= */
+document.getElementById("exportBtn").addEventListener("click", async ()=>{
+  const payload = {v:1, deck, settings};
+  const corrupt = await sGet("lianxibu:deck:corrupt");
+  if(corrupt) payload.corruptDeck = corrupt;
+  document.getElementById("backupBox").value = JSON.stringify(payload);
+  document.getElementById("backupStatus").textContent = "Exported — copy it somewhere safe (Notes works).";
+});
+document.getElementById("copyBtn").addEventListener("click", async ()=>{
+  const box = document.getElementById("backupBox");
+  if(!box.value){ document.getElementById("backupStatus").textContent = "Export first."; return; }
+  try{ await navigator.clipboard.writeText(box.value);
+    document.getElementById("backupStatus").textContent = "Copied to clipboard.";
+  }catch(e){ box.select(); document.getElementById("backupStatus").textContent = "Select-all and copy manually."; }
+});
+document.getElementById("importBtn").addEventListener("click", async ()=>{
+  const st = document.getElementById("backupStatus");
+  try{
+    const p = JSON.parse(document.getElementById("backupBox").value);
+    if(!p || p.v!==1 || !Array.isArray(p.deck)) throw new Error("bad");
+    deck = p.deck.filter(c=>c && typeof c.hz==="string");
+    if(deck.length===0) throw new Error("empty");
+    Object.assign(settings, p.settings||{});
+    await saveDeck(); await saveSettings();
+    document.getElementById("wheelsToggle").checked = !!settings.wheels;
+    renderEnergy(); buildSession();
+    st.textContent = "Imported — deck restored (" + deck.length + " words).";
+  }catch(e){ st.textContent = "That didn't parse — paste the exact exported text."; }
+});
+
 document.getElementById("wheelsToggle").addEventListener("change", e=>{
   settings.wheels = e.target.checked; saveSettings();
 });
